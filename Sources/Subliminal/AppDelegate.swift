@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(info)
         menu.addItem(.separator())
 
-        add(to: menu, "Settings…", #selector(showSettings), key: ",")
+        add(to: menu, "Settings…", #selector(openSettingsFromMenu), key: ",")
         let quit = NSMenuItem(title: "Quit Subliminal", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
     }
@@ -103,21 +103,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Settings window
 
-    @objc func showSettings() {
-        if settingsWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(model: model, controller: controller))
-            let window = NSWindow(contentViewController: hosting)
-            window.title = "Subliminal"
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.setContentSize(NSSize(width: 580, height: 760))
-            window.isReleasedWhenClosed = false
-            window.center()
-            settingsWindow = window
+    /// Opens the settings window when the user opens the app again, for example from Finder or Spotlight.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return false
+    }
+
+    @objc private func openSettingsFromMenu() {
+        // Use the screen of the menu bar that the user clicked.
+        let screen = statusItem.button?.window?.screen
+        // The menu is still closing at this time. When the menu closes, macOS can give the focus
+        // back to the previous app, and that app then covers the window. Thus wait until the menu is closed.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.showSettings(on: screen) }
         }
+    }
+
+    /// Shows the settings window in front of all other windows.
+    /// If the window is on a different screen, the app moves it to the center of `screen`.
+    /// If `screen` is nil, the app uses the screen with the mouse pointer.
+    func showSettings(on screen: NSScreen? = nil) {
+        let window = settingsWindow ?? makeSettingsWindow()
+        settingsWindow = window
+
         // The user can change the login item in System Settings. Read the current state.
         model.refreshLoginItem()
+
+        let mouse = NSEvent.mouseLocation
+        if let target = screen ?? NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }),
+           mostOverlappedScreen(for: window.frame) != target {
+            center(window, on: target)
+        }
+
+        // Show the window first. This works also if macOS does not let the app become active.
+        window.orderFrontRegardless()
+        window.makeKey()
         NSApp.activate()
-        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeSettingsWindow() -> NSWindow {
+        let hosting = NSHostingController(rootView: SettingsView(model: model, controller: controller))
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "Subliminal"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.setContentSize(NSSize(width: 580, height: 760))
+        window.isReleasedWhenClosed = false
+        // Show the window on the current Space, also over an app in full-screen mode.
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        window.center()
+        return window
+    }
+
+    private func mostOverlappedScreen(for frame: CGRect) -> NSScreen? {
+        NSScreen.screens.max { first, second in
+            let a = first.frame.intersection(frame)
+            let b = second.frame.intersection(frame)
+            return (a.isNull ? 0 : a.width * a.height) < (b.isNull ? 0 : b.width * b.height)
+        }
+    }
+
+    private func center(_ window: NSWindow, on screen: NSScreen) {
+        let area = screen.visibleFrame
+        var frame = window.frame
+        frame.size.width = min(frame.width, area.width)
+        frame.size.height = min(frame.height, area.height)
+        frame.origin = CGPoint(x: area.midX - frame.width / 2, y: area.midY - frame.height / 2)
+        window.setFrame(frame, display: false)
     }
 
     private func makeMainMenu() -> NSMenu {
