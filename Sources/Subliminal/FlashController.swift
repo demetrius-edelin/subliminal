@@ -7,6 +7,7 @@ final class FlashController {
     private var windows: [OverlayWindow] = []
     private var timer: Timer?
     private var nextIndex = 0
+    private var shuffle = ShuffleQueue()
     private var screenObserver: NSObjectProtocol?
 
     init(model: AppModel) {
@@ -42,6 +43,7 @@ final class FlashController {
             return
         }
         model.status = ""
+        model.pauseReason = nil
         model.shownFlashes = 0
         model.droppedFlashes = 0
         model.running = true
@@ -50,6 +52,7 @@ final class FlashController {
 
     func stop() {
         model.running = false
+        model.pauseReason = nil
         timer?.invalidate()
         timer = nil
     }
@@ -113,7 +116,7 @@ final class FlashController {
     /// Returns the overlay window on the screen with the active window.
     /// If the front app has no window, it returns the overlay window on the screen with the mouse pointer.
     private func overlayForActiveScreen() -> OverlayWindow? {
-        if let frame = activeWindowFrame(),
+        if let frame = SystemActivity.activeWindowFrame(),
            let best = windows.max(by: { overlap($0.targetScreen.frame, frame) < overlap($1.targetScreen.frame, frame) }),
            overlap(best.targetScreen.frame, frame) > 0 {
             return best
@@ -122,27 +125,12 @@ final class FlashController {
         return windows.first { NSMouseInRect(mouse, $0.targetScreen.frame, false) } ?? windows.first
     }
 
-    /// Returns the frame of the front window of the active app, in AppKit screen coordinates.
-    /// The system window list gives the window frames without a special permission.
-    private func activeWindowFrame() -> CGRect? {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let primaryHeight = NSScreen.screens.first?.frame.height,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]]
-        else { return nil }
-
-        // The list starts with the front window. Layer 0 contains the normal app windows.
-        for info in list {
-            guard (info[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid,
-                  (info[kCGWindowLayer as String] as? Int) == 0,
-                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                  let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: boundsInfo),
-                  bounds.width > 50, bounds.height > 50
-            else { continue }
-            // The window list uses a top-left origin. AppKit uses a bottom-left origin.
-            return CGRect(x: bounds.minX, y: primaryHeight - bounds.maxY, width: bounds.width, height: bounds.height)
-        }
+    /// Returns the reason for an automatic pause, or nil if the app can show a message now.
+    private func pauseReason() -> String? {
+        let settings = model.settings
+        if settings.pauseForCamera && SystemActivity.isCameraInUse() { return "camera in use" }
+        if settings.pauseForMicrophone && SystemActivity.isMicrophoneInUse() { return "microphone in use" }
+        if settings.pauseForFullScreen && SystemActivity.isFullScreenAppInFront() { return "full-screen app" }
         return nil
     }
 
@@ -163,7 +151,13 @@ final class FlashController {
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.model.running else { return }
-                self.flash(frames: self.model.settings.durationFrames)
+                // The automatic pause skips this message. The app checks again at the next message.
+                if let reason = self.pauseReason() {
+                    self.model.pauseReason = reason
+                } else {
+                    self.model.pauseReason = nil
+                    self.flash(frames: self.model.settings.durationFrames)
+                }
                 self.scheduleNext()
             }
         }
@@ -178,6 +172,9 @@ final class FlashController {
         switch settings.order {
         case .random:
             return items.randomElement()
+        case .shuffle:
+            guard let id = shuffle.next(from: items.map(\.id)) else { return nil }
+            return items.first { $0.id == id }
         case .sequential:
             let item = items[nextIndex % items.count]
             nextIndex = (nextIndex + 1) % items.count

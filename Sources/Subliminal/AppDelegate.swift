@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Storage.save(model.settings)
             showSettings()
         }
+        if model.settings.startOnLaunch {
+            controller.start()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -56,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
 
         add(to: menu, model.running ? "Stop" : "Start", #selector(toggleRunning))
+        if model.running, let reason = model.pauseReason {
+            let paused = NSMenuItem(title: "Paused: \(reason)", action: nil, keyEquivalent: "")
+            paused.isEnabled = false
+            menu.addItem(paused)
+        }
         menu.addItem(.separator())
         add(to: menu, "Test Flash", #selector(testFlash))
         add(to: menu, "Slow Preview (1 Second)", #selector(slowPreview))
@@ -106,6 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.center()
             settingsWindow = window
         }
+        // The user can change the login item in System Settings. Read the current state.
+        model.refreshLoginItem()
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
     }

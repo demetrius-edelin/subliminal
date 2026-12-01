@@ -47,6 +47,7 @@ struct RGBA: Codable, Equatable {
 
 enum Order: String, Codable, CaseIterable, Identifiable {
     case random
+    case shuffle
     case sequential
 
     var id: String { rawValue }
@@ -54,6 +55,7 @@ enum Order: String, Codable, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .random: "Random"
+        case .shuffle: "Shuffle"
         case .sequential: "In sequence"
         }
     }
@@ -117,6 +119,14 @@ struct Settings: Codable, Equatable {
     /// The length of the longest side of an image, in points.
     var imageSize = 400.0
     var opacity = 1.0
+    /// If true, the app does not show messages while the front app is in full-screen mode.
+    var pauseForFullScreen = true
+    /// If true, the app does not show messages while an app uses a camera.
+    var pauseForCamera = true
+    /// If true, the app does not show messages while an app uses a microphone.
+    var pauseForMicrophone = true
+    /// If true, the app starts the messages when it opens.
+    var startOnLaunch = false
 }
 
 // The custom decoder is in an extension. Thus Swift keeps the default initializer.
@@ -147,6 +157,10 @@ extension Settings {
         randomSize = value(.randomSize, defaults.randomSize)
         imageSize = value(.imageSize, defaults.imageSize)
         opacity = value(.opacity, defaults.opacity)
+        pauseForFullScreen = value(.pauseForFullScreen, defaults.pauseForFullScreen)
+        pauseForCamera = value(.pauseForCamera, defaults.pauseForCamera)
+        pauseForMicrophone = value(.pauseForMicrophone, defaults.pauseForMicrophone)
+        startOnLaunch = value(.startOnLaunch, defaults.startOnLaunch)
     }
 }
 
@@ -200,5 +214,25 @@ enum Storage {
 
     static func deleteImage(named name: String) {
         try? FileManager.default.removeItem(at: imageURL(name))
+    }
+
+    /// Reads a text file. The function tries UTF-8 first.
+    /// Then it tries the encoding mark in the file (for example UTF-16). Then it tries Windows Latin 1.
+    static func readText(from url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        if let text = String(data: data, encoding: .utf8) { return text }
+        var encoding = String.Encoding.utf8
+        if let text = try? String(contentsOf: url, usedEncoding: &encoding) { return text }
+        if let text = String(data: data, encoding: .windowsCP1252) { return text }
+        throw CocoaError(.fileReadInapplicableStringEncoding)
+    }
+
+    /// Returns one message for each line of the text.
+    /// The function ignores empty lines and lines that start with "#".
+    static func messageLines(in text: String) -> [String] {
+        text.replacingOccurrences(of: "\u{FEFF}", with: "")
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
     }
 }

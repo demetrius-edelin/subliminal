@@ -86,6 +86,9 @@ final class OverlayWindow: NSPanel {
         animationBehavior = .none
         level = .screenSaver
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        // Ask macOS to keep this window out of screenshots and screen recordings.
+        // Some capture methods do not obey this setting. Thus the app also has the automatic pause.
+        sharingType = .none
 
         // The view hosts its own layer. Thus the app has full control of the layer tree.
         let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))

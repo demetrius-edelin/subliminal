@@ -16,6 +16,8 @@ struct SettingsView: View {
                 placementSection
                 textSection
                 appearanceSection
+                pauseSection
+                generalSection
             }
             .formStyle(.grouped)
 
@@ -40,15 +42,19 @@ struct SettingsView: View {
             HStack {
                 Button("Add Text") { model.addText() }
                 Button("Add Images…") { pickImages() }
+                Button("Import Text File…") { pickTextFiles() }
                 Spacer()
                 let active = model.settings.items.filter(\.enabled).count
                 Text("\(active) of \(model.settings.items.count) on")
                     .foregroundStyle(.secondary)
             }
+            Text("You can also drag images and text files here. A text file gives one message for each line. The app ignores empty lines and lines that start with #.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         } header: {
             Text("Messages")
         }
-        .onDrop(of: [.fileURL], isTargeted: nil, perform: dropImages)
+        .onDrop(of: [.fileURL], isTargeted: nil, perform: dropFiles)
     }
 
     @ViewBuilder
@@ -71,6 +77,9 @@ struct SettingsView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
+                Button("Replace…") { pickReplacement(for: item.id) }
+                    .buttonStyle(.borderless)
+                    .help("Replace this image with a different image")
             }
             Button {
                 model.removeItem(id: item.id)
@@ -118,11 +127,31 @@ struct SettingsView: View {
         }
     }
 
-    private func dropImages(_ providers: [NSItemProvider]) -> Bool {
+    private func pickTextFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.plainText]
+        if panel.runModal() == .OK {
+            panel.urls.forEach(model.importTextFile)
+        }
+    }
+
+    private func pickReplacement(for id: UUID) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.image]
+        if panel.runModal() == .OK, let url = panel.url {
+            model.replaceImage(id: id, with: url)
+        }
+    }
+
+    private func dropFiles(_ providers: [NSItemProvider]) -> Bool {
         for provider in providers {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 guard let url else { return }
-                Task { @MainActor in model.addImages([url]) }
+                Task { @MainActor in model.importFiles([url]) }
             }
         }
         return true
@@ -165,8 +194,19 @@ struct SettingsView: View {
                 ForEach(Order.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
+            Text(orderNote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         } header: {
             Text("Timing")
+        }
+    }
+
+    private var orderNote: String {
+        switch model.settings.order {
+        case .random: "Random selects any message each time. A message can come again soon."
+        case .shuffle: "Shuffle shows each message one time before any message comes again."
+        case .sequential: "In sequence shows the messages in the list order."
         }
     }
 
@@ -275,6 +315,39 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Automatic pause
+
+    private var pauseSection: some View {
+        Section {
+            Toggle("Pause while an app uses the camera", isOn: $model.settings.pauseForCamera)
+            Toggle("Pause while an app uses the microphone", isOn: $model.settings.pauseForMicrophone)
+            Toggle("Pause while a full-screen app is in front", isOn: $model.settings.pauseForFullScreen)
+            Text("macOS does not tell apps about screen sharing. The camera and microphone checks stop the messages during video calls. Test Flash and Slow Preview ignore these settings.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Automatic Pause")
+        }
+    }
+
+    // MARK: - General
+
+    private var generalSection: some View {
+        Section {
+            Toggle("Start at login", isOn: Binding(
+                get: { model.startAtLogin },
+                set: { model.setStartAtLogin($0) }
+            ))
+            Toggle("Start messages automatically", isOn: $model.settings.startOnLaunch)
+                .help("Start the messages each time the app opens.")
+            Text("Copy the app to the Applications folder before you turn on Start at login. macOS starts the app from its location at that time.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("General")
+        }
+    }
+
     // MARK: - Controls
 
     private var controlBar: some View {
@@ -297,6 +370,9 @@ struct SettingsView: View {
     private var statusText: String {
         if !model.status.isEmpty { return model.status }
         var parts = [model.running ? "Running" : "Stopped"]
+        if model.running, let reason = model.pauseReason {
+            parts = ["Paused (\(reason))"]
+        }
         if let ms = model.lastFlashMs {
             parts.append("last flash \(format(ms)) ms")
         }
